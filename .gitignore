@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+data/scan.db
+data/uploads/*
+data/reports/*
+!data/uploads/.keep
+!data/reports/.keep
+assets/tessdata/*.traineddata
+.env

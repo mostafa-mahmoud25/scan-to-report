@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>{{ draft.title|unread|striptags }}</title>
+<meta name="author" content="{{ draft.author or 'Scan-to-Report' }}">
+<meta name="description" content="تقرير مُستخرج من صور صفحات ومُراجع قبل التصدير">
+<style>
+{% for fam, reg, bold in [('NaskhAr', fonts.naskh, fonts.naskh_bold), ('SansAr', fonts.sans, fonts.sans_bold), ('Latin', fonts.latin, fonts.latin_bold)] %}
+{% if reg %}
+@font-face { font-family: '{{ fam }}'; font-weight: 400; src: url("{{ reg }}"); }
+{% endif %}
+{% if bold %}
+@font-face { font-family: '{{ fam }}'; font-weight: 700; src: url("{{ bold }}"); }
+{% endif %}
+{% endfor %}
+
+:root{
+  --ink:#15181d; --muted:#5c636e; --line:#d8dce3; --soft:#f2f4f7;
+  --accent:#1f3a5f; --accent-soft:#e8eef6;
+  --body-font:'NaskhAr','Latin',serif; --head-font:'SansAr','Latin',sans-serif;
+  --fs:11pt; --lh:1.75;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; padding:0; }
+body{
+  font-family:var(--body-font); font-size:var(--fs); line-height:var(--lh);
+  color:var(--ink); direction:rtl; text-align:right;
+  -weasy-hyphens:none;
+}
+h1,h2,h3,h4,.kicker,.meta-label,th{ font-family:var(--head-font); }
+p{ margin:0 0 6pt; }
+.unread{
+  font-family:var(--head-font); font-size:.82em; color:#8a3b12;
+  background:#fdece0; border:1px solid #f3cdb2; border-radius:3px;
+  padding:0 3px; white-space:nowrap;
+}
+.kicker{ font-size:8.5pt; letter-spacing:.08em; color:var(--muted); text-transform:uppercase; }
+
+/* ---------- cover ---------- */
+.cover{ height:247mm; display:flex; flex-direction:column; }
+.cover-bottom{ margin-top:auto; }
+.cover-top{ padding-top:8mm; }
+.cover-spacer{ flex:1 1 auto; min-height:8mm; }
+.cover-rule{ width:38mm; height:4pt; background:var(--accent); margin:0 0 10mm; }
+.cover h1{ font-size:27pt; line-height:1.35; margin:0 0 6mm; font-weight:700; }
+.cover-sub{ font-size:13pt; color:var(--muted); margin:0; max-width:150mm; }
+.cover-meta{ display:flex; gap:0; border-top:1.2pt solid var(--ink); border-bottom:.6pt solid var(--line); margin:0 0 8mm; }
+.cover-meta > div{ padding:4mm 6mm 4mm 0; min-width:38mm; }
+.cover-meta .meta-label{ display:block; font-size:8pt; color:var(--muted); margin-bottom:1mm; }
+.cover-meta .meta-value{ font-size:11pt; font-weight:700; }
+.cover-foot{ font-size:8.5pt; color:var(--muted); border-top:.6pt solid var(--line); padding-top:4mm; margin-top:6mm; }
+.cover-facts{ font-size:10pt; color:var(--muted); margin:0 0 8mm; }
+
+/* ---------- sections ---------- */
+section.sec{ margin:0 0 7mm; }
+body{ counter-reset: sec; }
+section.sec h2{
+  counter-increment: sec; font-size:14.5pt; margin:0 0 3mm; line-height:1.4;
+  padding-bottom:2mm; border-bottom:.8pt solid var(--line);
+}
+section.sec h2::before{ content: counter(sec) ". "; color:var(--accent); font-weight:700; }
+.lead{ font-size:11.5pt; }
+.exec{
+  background:var(--accent-soft); border-right:3pt solid var(--accent);
+  padding:4mm 5mm; margin:0 0 8mm;
+}
+.exec h2{ font-size:12pt; margin:0 0 2mm; border:0; padding:0; }
+.exec h2::before{ content:none; }
+.exec ul{ margin:0; padding:0 5mm 0 0; }
+.exec li{ margin:0 0 1mm; }
+
+ul.bul{ margin:0 0 6pt; padding:0 6mm 0 0; }
+ul.bul li{ margin:0 0 2mm; }
+ul.bul li::marker{ color:var(--accent); }
+
+/* ---------- tables ---------- */
+table.tbl{ width:100%; border-collapse:collapse; margin:2mm 0 5mm; font-size:9.5pt; }
+table.tbl th, table.tbl td{ border:.5pt solid var(--line); padding:2mm 2.5mm; vertical-align:top; }
+table.tbl th{ background:var(--soft); font-size:9pt; font-weight:700; color:#2b3138; }
+table.tbl tbody tr:nth-child(even) td{ background:#fafbfc; }
+table.tbl td.num{ font-family:'Latin',sans-serif; direction:ltr; text-align:center; }
+table.tbl caption{ caption-side:top; text-align:right; font-size:8.5pt; color:var(--muted); padding-bottom:1mm; }
+
+/* ---------- appendix ---------- */
+.appendix{ break-before:page; }
+.appendix h2{ font-size:13pt; margin:0 0 3mm; border-bottom:.8pt solid var(--line); padding-bottom:2mm; break-after:avoid; }
+figure.pageimg{ margin:0 0 6mm; break-inside:avoid; }
+figure.pageimg img{ display:block; max-width:100%; max-height:222mm; width:auto; margin:0 auto; border:.5pt solid var(--line); }
+figure.pageimg figcaption{ font-size:8.5pt; color:var(--muted); margin-top:1.5mm; }
+.meta-strip{ display:flex; flex-wrap:wrap; gap:4mm 8mm; border-top:1.2pt solid var(--ink); border-bottom:.6pt solid var(--line); padding:3mm 0; margin:0 0 6mm; font-size:9pt; }
+.meta-strip b{ font-family:var(--head-font); }
+{% block extra_css %}{% endblock %}
+</style>
+</head>
+<body class="tpl-{{ template }}">
+{% block body %}{% endblock %}
+{% if options.appendix and page_images %}
+<section class="appendix">
+  <h2>ملحق: صور الصفحات الأصلية</h2>
+  {% for img in page_images %}
+  <figure class="pageimg">
+    <img src="{{ img }}" alt="صورة الصفحة الأصلية {{ loop.index }}">
+    <figcaption>الصفحة الأصلية {{ loop.index }} — كما صُوّرت، قبل المعالجة.</figcaption>
+  </figure>
+  {% endfor %}
+</section>
+{% endif %}
+</body>
+</html>

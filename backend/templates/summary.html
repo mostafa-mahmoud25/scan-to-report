@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block extra_css %}
+:root{ --accent:#b45309; --accent-soft:#fdf3e4; --fs:10pt; --lh:1.6; }
+@page {
+  size: A4; margin: 16mm 15mm 15mm 15mm;
+  {% if options.page_numbers %}
+  @bottom-left { content: "صفحة " counter(page) " من " counter(pages); font-family:'SansAr'; font-size:7.5pt; color:#a6abb3; }
+  {% endif %}
+  @top-right { content: "{{ (options.header_text or draft.title)|replace('"','')|replace('\n',' ') }}"; font-family:'SansAr'; font-size:7.5pt; color:#a6abb3; }
+}
+body{ --body-font:'SansAr','Latin',sans-serif; }
+h1.doc{ font-size:19pt; margin:0 0 2mm; line-height:1.35; }
+.doc-meta{ font-size:8.5pt; color:var(--muted); margin:0 0 6mm; }
+.exec{ border-right:3pt solid var(--accent); background:var(--accent-soft); padding:3.5mm 4mm; margin-bottom:6mm; }
+section.sec h2{ font-size:11.5pt; border-bottom:.6pt solid var(--line); }
+ul.bul.two{ column-gap:8mm; }
+table.tbl{ font-size:9pt; }
+{% endblock %}
+{% block body %}
+<h1 class="doc">{{ draft.title|unread }}</h1>
+<p class="doc-meta">{{ draft.date|ar_date or "—" }}{% if draft.author %} — {{ draft.author }}{% endif %} — {{ draft.stats.pages }} صفحة — {{ draft.stats.tables }} جدول</p>
+
+<section class="exec">
+  <h2>الملخص</h2>
+  <ul>{% for line in draft.exec_summary %}<li>{{ line|unread }}</li>{% endfor %}</ul>
+</section>
+
+{% for sec in draft.sections %}
+<section class="sec">
+  {% if sec.heading %}<h2>{{ sec.heading|unread }}</h2>{% endif %}
+  {% for p in sec.paragraphs %}<p>{{ p|unread }}</p>{% endfor %}
+  {% if sec.bullets %}<ul class="bul two">{% for b in sec.bullets %}<li>{{ b|unread }}</li>{% endfor %}</ul>{% endif %}
+  {% for t in sec.tables %}
+  <table class="tbl">
+    {% if t.header %}<thead><tr>{% for c in t.header %}<th>{{ c|unread }}</th>{% endfor %}</tr></thead>{% endif %}
+    <tbody>{% for row in t.rows %}<tr>{% for c in row %}<td class="{{ 'num' if c|is_num }}">{{ c|unread }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

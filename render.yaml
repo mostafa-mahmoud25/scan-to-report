@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: scan-to-report
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_TOKEN
+        generateValue: true      # Render makes a random value; read it in the dashboard
+      - key: OCR_PROVIDER
+        value: tesseract
+      - key: OCR_LANGS
+        value: ara+eng

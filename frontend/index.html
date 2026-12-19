@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Scan to Report — من صورة إلى تقرير</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="dot"></span>
+    <div>
+      <b>Scan to Report</b>
+      <small>من صورة إلى تقرير PDF</small>
+    </div>
+  </div>
+  <button id="theme" class="ghost" title="الوضع الفاتح/الداكن" aria-label="تبديل الوضع">◐</button>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-screen="capture">التقاط</button>
+  <button class="tab" data-screen="review">مراجعة</button>
+  <button class="tab" data-screen="export">تصدير</button>
+  <button class="tab" data-screen="history">السجلات</button>
+</nav>
+
+<main>
+  <section id="screen-capture" class="screen active">
+    <div class="card camera-card">
+      <div class="viewport">
+        <video id="video" playsinline muted></video>
+        <div class="guide" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        <div class="hint" id="cam-hint">وجّه الكاميرا على الورقة، وخلي الحواف الأربعة جوه الإطار.</div>
+      </div>
+      <div class="row gap">
+        <button id="btn-camera" class="primary">افتح الكاميرا</button>
+        <button id="btn-shot" class="primary" hidden>صوّر الصفحة</button>
+        <label class="file-btn">
+          رفع صور
+          <input id="file" type="file" accept="image/*" multiple hidden>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>الصفحات <span id="page-count" class="pill">0</span></h2>
+        <button id="btn-clear" class="ghost small">مسح الكل</button>
+      </div>
+      <p class="muted" id="pages-empty">لا توجد صفحات بعد. صوّر ورقة أو ارفع صورًا.</p>
+      <ol id="pages" class="pages"></ol>
+      <button id="btn-read" class="primary wide" disabled>اقرأ الصفحات وابنِ المسودة</button>
+    </div>
+  </section>
+
+  <section id="screen-review" class="screen">
+    <div class="card">
+      <div class="card-head">
+        <h2>بيانات التقرير</h2>
+        <span id="conf-badge" class="pill soft"></span>
+      </div>
+      <label class="field"><span>عنوان التقرير</span><input id="f-title" type="text" placeholder="تقرير زيارة موقع"></label>
+      <div class="grid2">
+        <label class="field"><span>التاريخ</span><input id="f-date" type="date"></label>
+        <label class="field"><span>إعداد</span><input id="f-author" type="text" placeholder="الاسم"></label>
+      </div>
+    </div>
+
+    <div class="review-grid">
+      <div class="card sticky-img">
+        <div class="card-head">
+          <h2>الصورة</h2>
+          <span class="row" style="gap:6px">
+            <button id="btn-prev" class="ghost small" hidden>›</button>
+            <button id="btn-toggle-img" class="ghost small">الأصلية</button>
+            <button id="btn-next" class="ghost small" hidden>‹</button>
+          </span>
+        </div>
+        <img id="review-img" alt="صورة الصفحة" src="">
+        <p class="muted small" id="img-caption">الصورة بعد تصحيح المنظور وإزالة الظل.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>المسودة</h2>
+          <span class="muted small">عدّل أي رقم أو كلمة قبل التصدير</span>
+        </div>
+        <div id="draft"></div>
+      </div>
+    </div>
+    <div class="row gap">
+      <button id="btn-to-export" class="primary wide">التالي: القالب والتصدير</button>
+    </div>
+  </section>
+
+  <section id="screen-export" class="screen">
+    <div class="card">
+      <h2>القالب</h2>
+      <div class="templates" id="templates"></div>
+      <div class="opts">
+        <label class="check"><input id="opt-appendix" type="checkbox" checked> إضافة صور الصفحات الأصلية كملحق</label>
+        <label class="check"><input id="opt-pages" type="checkbox" checked> ترقيم الصفحات</label>
+        <label class="field"><span>ترويسة مخصّصة (اختياري)</span><input id="opt-header" type="text" placeholder="اسم الشركة أو المشروع"></label>
+      </div>
+      <p class="muted small">اسم الملف المقترح: <code id="fname">—</code></p>
+      <button id="btn-export" class="primary wide">تصدير PDF</button>
+      <div id="export-result" class="result" hidden></div>
+    </div>
+  </section>
+
+  <section id="screen-history" class="screen">
+    <div class="card">
+      <div class="card-head"><h2>التقارير المحفوظة</h2><button id="btn-refresh" class="ghost small">تحديث</button></div>
+      <ul id="history" class="history"></ul>
+      <p class="muted" id="history-empty">لا توجد تقارير محفوظة بعد.</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

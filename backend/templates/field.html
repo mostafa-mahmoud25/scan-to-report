@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block extra_css %}
+:root{ --accent:#0f766e; --accent-soft:#e6f4f2; }
+@page {
+  size: A4; margin: 18mm 15mm 16mm 15mm;
+  {% if options.page_numbers %}
+  @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font-family:'SansAr'; font-size:8pt; color:#8a8f98; }
+  {% endif %}
+  @top-left { content: "{{ (options.header_text or template_label)|replace('"','') }}"; font-family:'SansAr'; font-size:8pt; color:#0f766e; }
+  @top-right { content: "{{ draft.date|ar_date }}"; font-family:'SansAr'; font-size:8pt; color:#8a8f98; }
+}
+body{ --body-font:'SansAr','Latin',sans-serif; --fs:10.5pt; --lh:1.65; }
+figure.field-photo img{ max-height:120mm; width:auto; }
+section.sec{ border-right:2.5pt solid var(--accent); padding-right:4mm; margin-bottom:6mm; }
+section.sec h2{ border:0; padding:0; font-size:12.5pt; margin-bottom:2mm; }
+section.sec h2::before{ content:none; }
+.exec{ background:#fff; border:.6pt solid var(--line); border-right:3pt solid var(--accent); }
+{% endblock %}
+{% block body %}
+<div class="meta-strip">
+  <div><span class="meta-label kicker">التقرير</span> <b>{{ draft.title|unread }}</b></div>
+  <div><span class="kicker">التاريخ</span> <b>{{ draft.date|ar_date or "—" }}</b></div>
+  {% if draft.author %}<div><span class="kicker">المُعد</span> <b>{{ draft.author }}</b></div>{% endif %}
+  <div><span class="kicker">الصفحات</span> <b>{{ draft.stats.pages }}</b></div>
+  <div><span class="kicker">الجداول</span> <b>{{ draft.stats.tables }}</b></div>
+  <div><span class="kicker">ثقة القراءة</span> <b>{{ draft.stats.mean_conf }}%</b></div>
+</div>
+
+{% if page_images %}
+<figure class="pageimg field-photo" style="margin-bottom:6mm">
+  <img src="{{ page_images[0] }}" alt="صورة الصفحة المصورة">
+  <figcaption>الصفحة الأصلية كما صُوّرت — للمقارنة مع النص المنسق.</figcaption>
+</figure>
+{% endif %}
+
+{% for sec in draft.sections %}
+<section class="sec">
+  {% if sec.heading %}<h2>{{ sec.heading|unread }}</h2>{% endif %}
+  {% for p in sec.paragraphs %}<p>{{ p|unread }}</p>{% endfor %}
+  {% if sec.bullets %}<ul class="bul">{% for b in sec.bullets %}<li>{{ b|unread }}</li>{% endfor %}</ul>{% endif %}
+  {% for t in sec.tables %}
+  <table class="tbl">
+    {% if t.header %}<thead><tr>{% for c in t.header %}<th>{{ c|unread }}</th>{% endfor %}</tr></thead>{% endif %}
+    <tbody>{% for row in t.rows %}<tr>{% for c in row %}<td class="{{ 'num' if c|is_num }}">{{ c|unread }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

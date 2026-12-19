@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block extra_css %}
+@page {
+  size: A4; margin: 24mm 18mm 18mm 18mm;
+  {% if options.page_numbers %}
+  @bottom-center { content: "صفحة " counter(page) " من " counter(pages); font-family:'SansAr'; font-size:8pt; color:#8a8f98; }
+  {% endif %}
+  @top-right { content: "{{ (options.header_text or draft.title)|replace('"','')|replace('\n',' ') }}"; font-family:'SansAr'; font-size:8pt; color:#8a8f98; }
+  @top-left { content: "{{ draft.date|ar_date }}"; font-family:'SansAr'; font-size:8pt; color:#8a8f98; }
+  @bottom-right { content: "{{ options.footer_text|replace('"','') }}"; font-family:'SansAr'; font-size:7.5pt; color:#a6abb3; }
+}
+@page :first {
+  margin: 20mm 18mm 18mm 18mm;
+  @top-right { content: none; } @top-left { content: none; }
+  @bottom-center { content: none; } @bottom-right { content: none; }
+}
+{% endblock %}
+{% block body %}
+<section class="cover">
+  <div class="cover-top">
+    <div class="cover-rule"></div>
+    <div class="kicker">{{ template_label }}</div>
+    <h1>{{ draft.title|unread }}</h1>
+    {% if draft.subtitle %}<p class="cover-sub">{{ draft.subtitle|unread }}</p>{% endif %}
+  </div>
+  <div class="cover-spacer"></div>
+  <div class="cover-bottom">
+    <div class="cover-meta">
+      <div><span class="meta-label">التاريخ</span><span class="meta-value">{{ draft.date|ar_date or "—" }}</span></div>
+      {% if draft.author %}<div><span class="meta-label">إعداد</span><span class="meta-value">{{ draft.author }}</span></div>{% endif %}
+      <div><span class="meta-label">الصفحات</span><span class="meta-value">{{ draft.stats.pages }}</span></div>
+      <div><span class="meta-label">الجداول</span><span class="meta-value">{{ draft.stats.tables }}</span></div>
+    </div>
+    <p class="cover-facts">مستخرج من صور صفحات بمساعدة OCR، ومُراجع يدويًا قبل التصدير. متوسط ثقة القراءة {{ draft.stats.mean_conf }}%.</p>
+  </div>
+  <div class="cover-foot">{{ options.footer_text or "أُنشئ بواسطة تطبيق Scan-to-Report — نسخة MVP" }}</div>
+</section>
+
+<section class="exec" style="break-before:page">
+  <h2>الملخص التنفيذي</h2>
+  <ul>
+    {% for line in draft.exec_summary %}<li>{{ line|unread }}</li>{% endfor %}
+  </ul>
+</section>
+
+{% for sec in draft.sections %}
+<section class="sec">
+  {% if sec.heading %}<h2>{{ sec.heading|unread }}</h2>{% endif %}
+  {% for p in sec.paragraphs %}<p class="lead">{{ p|unread }}</p>{% endfor %}
+  {% if sec.bullets %}
+  <ul class="bul">{% for b in sec.bullets %}<li>{{ b|unread }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% for t in sec.tables %}
+  <table class="tbl">
+    {% if t.header %}<thead><tr>{% for c in t.header %}<th>{{ c|unread }}</th>{% endfor %}</tr></thead>{% endif %}
+    <tbody>{% for row in t.rows %}<tr>{% for c in row %}<td class="{{ 'num' if c|is_num }}">{{ c|unread }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}
