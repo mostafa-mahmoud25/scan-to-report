@@ -29,14 +29,57 @@ function esc(s) {
 function markUnread(text) {
   return esc(text).replaceAll("[غير واضح]", '<span class="unread">[غير واضح]</span>');
 }
-async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
-  if (!res.ok) {
+// Anything the server or the network says becomes a plain Arabic message; a raw
+// English detail must never reach the user.
+function explain(status, detail) {
+  const d = (detail || "").toLowerCase();
+  if (d.includes("page not found")) return { code: "gone", msg: "الصفحة راحت من السيرفر — برفعها تاني." };
+  if (d.includes("job not found")) return { code: "gone", msg: "الخدمة صحّت من جديد — بكمل القراءة." };
+  if (d.includes("not been read")) return { code: "unread", msg: "الصفحة محتاجة تتقرأ تاني." };
+  if (status === 401) return { code: "auth", msg: "الجلسة انتهت — افتح لينك الدخول تاني." };
+  if (status === 413) return { code: "big", msg: "الصورة كبيرة أوي — صوّرها بجودة أقل." };
+  if (status === 400) return { code: "bad", msg: "الملف مش صورة مقروءة." };
+  return { code: "err", msg: "حصل خطأ مؤقت، جرّب تاني." };
+}
+
+const TRANSIENT = new Set([502, 503, 504]);
+
+// A free instance sleeps and takes ~50s to wake. A request that lands while it
+// starts gets 502/503 or a network error: wait and retry instead of failing.
+async function api(path, opts = {}, cfg = {}) {
+  const deadline = Date.now() + (cfg.timeoutMs || 180000);
+  let wait = 1500;
+  let told = false;
+  for (;;) {
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (e) {
+      if (Date.now() >= deadline) {
+        const err = new Error("مفيش اتصال بالخدمة — اتأكد من النت وجرّب تاني");
+        err.code = "net";
+        throw err;
+      }
+      if (!told) { toast("الخدمة صحّت من جديد، بكمل", 4000); told = true; }
+      await new Promise((r) => setTimeout(r, wait));
+      wait = Math.min(wait * 1.6, 8000);
+      continue;
+    }
+    if (res.ok) return res.json();
     let detail = res.statusText;
     try { detail = (await res.json()).detail || detail; } catch {}
-    throw new Error(detail);
+    if (TRANSIENT.has(res.status) && Date.now() < deadline) {
+      if (!told) { toast("الخدمة صحّت من جديد، بكمل", 4000); told = true; }
+      await new Promise((r) => setTimeout(r, wait));
+      wait = Math.min(wait * 1.6, 8000);
+      continue;
+    }
+    const e = explain(res.status, detail);
+    const err = new Error(e.msg);
+    err.code = e.code;
+    err.status = res.status;
+    throw err;
   }
-  return res.json();
 }
 function show(screen) {
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
@@ -102,7 +145,7 @@ async function uploadFiles(files) {
     fd.append("file", f);
     try {
       const p = await api("/api/pages", { method: "POST", body: fd });
-      state.pages.push({ ...p, mean_conf: null });
+      state.pages.push({ ...p, id: p.page_id || p.id, file: f, mean_conf: null });
       added += 1;
       renderPages();
     } catch (err) {
@@ -145,6 +188,22 @@ function renderPages() {
 }
 
 /* ---------------- read + draft ---------------- */
+// The page record lives on the instance's ephemeral disk. After a sleep or a
+// restart it is gone, so the browser puts the same image back and carries on.
+async function pageOrRecover(p) {
+  if (p.id) return p;
+  if (!p.file) throw Object.assign(new Error("الصورة مش متاحة — ارفعها تاني."), { code: "gone" });
+  const fd = new FormData();
+  fd.append("file", p.file);
+  const fresh = await api("/api/pages", { method: "POST", body: fd });
+  p.id = fresh.page_id || fresh.id;
+  p.corners = fresh.corners;
+  p.auto = fresh.auto;
+  p.preview_url = fresh.preview_url;
+  p.ocr = null;
+  return p;
+}
+
 $("#btn-read").onclick = async () => {
   const btn = $("#btn-read");
   btn.disabled = true;
@@ -155,20 +214,36 @@ $("#btn-read").onclick = async () => {
       const label = state.pages.length > 1 ? ` (صفحة ${i + 1} من ${state.pages.length})` : "";
       btn.innerHTML = `<span class="spin"></span> جاري قراءة الصفحة${label}...`;
       const started = Date.now();
-      const kick = await api(`/api/pages/${p.id}/ocr`, { method: "POST" });
-      let ocr = kick.result;
-      if (!ocr) {
+      let ocr = null;
+      for (let attempt = 0; attempt < 3 && !ocr; attempt++) {
+        await pageOrRecover(p);
+        let kick;
+        try {
+          kick = await api(`/api/pages/${p.id}/ocr`, { method: "POST" });
+        } catch (err) {
+          if (err.code === "gone" && attempt < 2) { p.id = null; continue; }
+          throw err;
+        }
+        ocr = kick.result;
+        if (ocr) break;
         const jid = kick.job_id;
         for (;;) {
           await new Promise((r) => setTimeout(r, 3000));
-          const st = await api(`/api/jobs/${jid}`);
+          let st;
+          try {
+            st = await api(`/api/jobs/${jid}`);
+          } catch (err) {
+            if (err.code === "gone" && attempt < 2) { p.id = null; break; }
+            throw err;
+          }
           const secs = Math.round((Date.now() - started) / 1000);
           btn.innerHTML = `<span class="spin"></span> جاري القراءة${label} — ${secs} ثانية`;
           if (st.state === "done") { ocr = st.result; break; }
-          if (st.state === "error") throw new Error(st.error || "فشلت القراءة");
-          if (secs > 900) throw new Error("القراءة طالت أكتر من 15 دقيقة");
+          if (st.state === "error") throw new Error(st.error || "فشلت القراءة، جرّب تاني.");
+          if (secs > 900) throw new Error("القراءة طالت أكتر من 15 دقيقة — جرّب صفحة واحدة.");
         }
       }
+      if (!ocr) throw new Error("تعذر قراءة الصفحة، جرّب تاني.");
       p.ocr = ocr;
       p.mean_conf = ocr.mean_conf;
     }
