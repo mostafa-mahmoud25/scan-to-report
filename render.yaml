@@ -14,4 +14,4 @@ services:
       - key: OCR_LANGS
         value: ara+eng
       - key: OCR_MAX_SIDE
-        value: "1400"      # smaller canvas: the free instance gives 0.1 CPU
+        value: "2000"      # larger canvas: sharper small text; the OMP fix made it affordable
