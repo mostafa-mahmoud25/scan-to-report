@@ -1,6 +1,10 @@
 FROM python:3.11-slim
 
-ENV PYTHONUNBUFFERED=1 \
+# tesseract spawns one OpenMP thread per visible core; on a CPU-throttled free
+# instance that is thread thrash, not speed. Pin it to one thread.
+ENV OMP_THREAD_LIMIT=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    PYTHONUNBUFFERED=1 \
     TESSDATA_DIR=/app/assets/tessdata \
     SCAN_DB=/app/data/scan.db \
     PORT=8000
