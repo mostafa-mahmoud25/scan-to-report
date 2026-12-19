@@ -35,6 +35,8 @@ LANGS = os.environ.get("OCR_LANGS", "ara+eng")
 MAX_OCR_SIDE = int(os.environ.get("OCR_MAX_SIDE", "2000"))
 TESSDATA = os.environ.get("TESSDATA_DIR", "")
 
+# tesseract leaks bidi control marks into tokens; they must not reach the PDF
+BIDI_MARKS = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 
 
@@ -100,7 +102,10 @@ def _is_numberish(tok: str) -> bool:
 
 
 def _clean(tok: str) -> str:
-    return tok.strip().strip("|").strip()
+    tok = tok.strip()
+    for _ in range(4):
+        tok = tok.strip().strip("|").strip().strip(BIDI_MARKS).strip()
+    return tok
 
 
 class TesseractProvider:
@@ -146,6 +151,7 @@ class TesseractProvider:
         return ""
 
     def _data(self, img: np.ndarray, psm: int = 3, lang: Optional[str] = None):
+        self.calls = getattr(self, "calls", 0) + 1
         cfg = f"{self._base} --psm {psm} --dpi 300 -c preserve_interword_spaces=1".strip()
         return self.pt.image_to_data(
             img, lang=lang or self.langs, config=cfg, output_type=self.pt.Output.DICT
@@ -173,79 +179,114 @@ class TesseractProvider:
         rows = t["rows"]
         cols = t["cols"] if len(t["cols"]) >= 3 else columns_from_ink(gray, t["box"], rows)
         cols = snap_columns(gray, t["box"], rows, cols, window_ratio=0.03)
-        grid: List[List[str]] = []
+        if len(rows) < 2 or len(cols) < 2:
+            return TableData([], [], (x, y, bw, bh), 0.0, 0)
+
+        # One OCR pass for the whole grid: a per-row pass costs one model load per
+        # row, which dominates the page time on a slow CPU.
+        # Grid lines read as garbage by a whole-table pass: whiten them first.
+        flat = roi.copy()
+        for r in rows:
+            cv2.line(flat, (0, r), (flat.shape[1], r), 255, 3)
+        for c in cols:
+            cv2.line(flat, (c, 0), (c, flat.shape[0]), 255, 3)
+        pad_x, pad_y = 8, 12
+        crop = cv2.copyMakeBorder(flat, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=255)
+        base_w = crop.shape[1]
+        target_h = max(60, 26 * max(1, len(rows) - 1))
+        crop = _upscale(crop, target_h, max_scale=4.0)
+        scale = crop.shape[1] / float(base_w)
+        words = self.words(crop, psm=6)
+        if self.has_eng and any(
+            re.search(r"[A-Za-z]", w.text or "") and w.conf < CONF_OK for w in words
+        ):
+            words = merge_latin(words, self.words(crop, psm=6, lang="eng"))
+
+        grid = [["" for _ in range(len(cols) - 1)] for _ in range(len(rows) - 1)]
         confs: List[float] = []
-        unreadable = 0
-        for ri in range(len(rows) - 1):
-            band = roi[rows[ri] + 2: rows[ri + 1] - 2, :]
-            if band.size == 0:
+        for w in words:
+            if not any(ch.isalnum() for ch in (w.text or "")):
                 continue
-            band = cv2.copyMakeBorder(band, 20, 20, 10, 10, cv2.BORDER_CONSTANT, value=255)
-            base_w = band.shape[1]
-            band = _upscale(band, 110, max_scale=4.0)
-            scale = band.shape[1] / float(base_w)
-            words = self.words(band, psm=7)
-            if self.has_eng:
-                words = merge_latin(words, self.words(band, psm=7, lang="eng"))
-            cells: List[List[str]] = [[] for _ in range(len(cols) - 1)]
-            for w in words:
-                if not any(ch.isalnum() for ch in (w.text or "")):
-                    continue  # border artefacts such as | or ...
-                # undo the left padding and the upscale, so x is in table coords
-                cx = (w.box[0] + w.box[2] / 2.0) / scale - 10
-                ci = _column_of(cx, cols)
-                if ci is None:
+            cx = (w.box[0] + w.box[2] / 2.0) / scale - pad_x
+            cy = (w.box[1] + w.box[3] / 2.0) / scale - pad_y
+            ri = _band_of(cy, rows)
+            ci = _column_of(cx, cols)
+            if ri is None or ci is None:
+                continue
+            text = w.text
+            if _is_numberish(text) and w.conf < CONF_NUMBER:
+                text = UNREADABLE
+            elif w.conf < CONF_OK:
+                text = UNREADABLE
+            grid[ri][ci] = (grid[ri][ci] + " " + text).strip() if grid[ri][ci] else text
+            confs.append(max(w.conf, 0))
+
+        # Rescue cells that have ink but no reading. All rescue crops go into one
+        # tall sheet and are read in a single pass: one model load instead of one
+        # per cell, which is what made a page take minutes on a slow CPU.
+        jobs = []
+        for ri in range(len(grid)):
+            for ci in range(len(grid[ri])):
+                cell = grid[ri][ci]
+                if cell and UNREADABLE not in cell:
                     continue
-                text = w.text
-                if _is_numberish(text) and w.conf < CONF_NUMBER:
-                    text = UNREADABLE
-                elif w.conf < CONF_OK:
-                    text = UNREADABLE
-                cells[ci].append(text)
-                confs.append(max(w.conf, 0))
-            line = [" ".join(c).strip() for c in cells]
-            # rescue: a cell the line pass missed or flagged gets its own crop OCR
-            for ci in range(len(line)):
-                if line[ci] and UNREADABLE not in line[ci]:
+                if len(jobs) >= 8:
+                    break
+                crop_cell = roi[rows[ri] + 3: rows[ri + 1] - 3, cols[ci] + 4: cols[ci + 1] - 4]
+                if crop_cell.size == 0 or min(crop_cell.shape[:2]) < 8:
                     continue
-                crop = roi[rows[ri] + 3: rows[ri + 1] - 3, cols[ci] + 4: cols[ci + 1] - 4]
-                if crop.size == 0 or min(crop.shape[:2]) < 8:
-                    continue
-                if float((crop < 200).mean()) < 0.004:
+                if float((crop_cell < 200).mean()) < 0.004:
                     continue  # blank cell: no ink, nothing to read
-                crop = cv2.copyMakeBorder(crop, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255)
-                crop = _upscale(crop, 110, max_scale=4.0)
-                ws = self.words(crop, psm=7)
-                if self.has_eng:
-                    ws = merge_latin(ws, self.words(crop, psm=7, lang="eng"))
-                ws = [w for w in ws if any(ch.isalnum() for ch in (w.text or ""))]
-                if not ws:
+                c2 = cv2.copyMakeBorder(crop_cell, 16, 16, 16, 16, cv2.BORDER_CONSTANT, value=255)
+                jobs.append((ri, ci, _upscale(c2, 110, max_scale=4.0)))
+
+        if jobs:
+            gap = 30
+            sheet_w = max(j[2].shape[1] for j in jobs) + 8
+            sheet_h = sum(j[2].shape[0] for j in jobs) + gap * (len(jobs) + 1)
+            sheet = np.full((sheet_h, sheet_w), 255, np.uint8)
+            spans = []
+            ytop = gap
+            for ri, ci, im in jobs:
+                sheet[ytop:ytop + im.shape[0], 4:4 + im.shape[1]] = im
+                spans.append((ri, ci, ytop, ytop + im.shape[0]))
+                ytop += im.shape[0] + gap
+            ws = self.words(sheet, psm=6)
+            if self.has_eng and any(
+                re.search(r"[A-Za-z]", w.text or "") and w.conf < CONF_OK for w in ws
+            ):
+                ws = merge_latin(ws, self.words(sheet, psm=6, lang="eng"))
+            grouped = {i: [] for i in range(len(jobs))}
+            for w in ws:
+                cy = w.box[1] + w.box[3] / 2.0
+                for i, (_, _, y0, y1) in enumerate(spans):
+                    if y0 - gap / 2 <= cy <= y1 + gap / 2:
+                        grouped[i].append(w)
+                        break
+            for i, (ri, ci, _, _) in enumerate(spans):
+                cell_words = [w for w in grouped[i] if any(ch.isalnum() for ch in (w.text or ""))]
+                if not cell_words:
                     continue
-                conf = float(np.mean([max(w.conf, 0) for w in ws]))
+                conf = float(np.mean([max(w.conf, 0) for w in cell_words]))
                 if conf < CONF_OK:
                     continue
-                text = " ".join(
+                grid[ri][ci] = " ".join(
                     UNREADABLE if (_is_numberish(w.text) and w.conf < CONF_NUMBER) or w.conf < CONF_OK else w.text
-                    for w in ws
+                    for w in cell_words
                 )
-                line[ci] = text
                 confs.append(conf)
-            unreadable += sum(1 for c in line if UNREADABLE in c)
-            grid.append(line)
+
+        unreadable = sum(1 for row in grid for c in row if UNREADABLE in c or not c)
+
         if not grid:
             return TableData([], [], (x, y, bw, bh), 0.0, 0)
         if _is_rtl(grid):
-            # OCR walks the image left-to-right; an Arabic table reads right-to-left.
             grid = [list(reversed(row)) for row in grid]
         header = grid[0] if len(grid) > 1 else []
         body = grid[1:] if len(grid) > 1 else grid
-        return TableData(
-            rows=body,
-            header=header,
-            box=(x, y, bw, bh),
-            conf=float(np.mean(confs)) if confs else 0.0,
-            unreadable_cells=unreadable,
-        )
+        return TableData(rows=body, header=header, box=(x, y, bw, bh),
+                         conf=float(np.mean(confs)) if confs else 0.0,
+                         unreadable_cells=unreadable)
 
     # ---- page -------------------------------------------------------------
     def ocr_page(self, gray: np.ndarray) -> PageOCR:
@@ -272,7 +313,7 @@ class TesseractProvider:
 
     def _blocks(self, gray: np.ndarray, table_boxes) -> List[Block]:
         d = self._data(gray, psm=3)
-        latin = self.words(gray, psm=3, lang="eng") if self.has_eng else []
+        latin = []  # English model runs below, only over lines that need it
         lines = {}
         for i, txt in enumerate(d["text"]):
             if not _clean(txt):
@@ -285,6 +326,17 @@ class TesseractProvider:
             lines.setdefault(key, []).append(
                 Word(_clean(txt), conf, (d["left"][i], d["top"][i], d["width"][i], d["height"][i]))
             )
+        if self.has_eng:
+            need = [w for ws in lines.values() for w in ws
+                    if re.search(r"[A-Za-z]", w.text or "") and w.conf < CONF_OK]
+            if need:
+                y0 = max(0, min(w.box[1] for w in need) - 12)
+                y1 = min(gray.shape[0], max(w.box[1] + w.box[3] for w in need) + 12)
+                band = gray[y0:y1, :]
+                if band.size and band.shape[0] > 10:
+                    for w in self.words(band, psm=6, lang="eng"):
+                        latin.append(Word(w.text, w.conf, (w.box[0], w.box[1] + y0, w.box[2], w.box[3])))
+
         rows = []
         for key, words in lines.items():
             words = merge_latin(words, latin)
@@ -353,6 +405,13 @@ def _is_rtl(grid) -> bool:
     ar = len(re.findall(r"[\u0621-\u064A]", text))
     la = len(re.findall(r"[A-Za-z]", text))
     return ar > 0 and ar >= la
+
+
+def _band_of(cy: float, rows: List[int]):
+    for i in range(len(rows) - 1):
+        if rows[i] - 2 <= cy <= rows[i + 1] + 2:
+            return i
+    return None
 
 
 def _column_of(cx: float, cols: List[int]):
