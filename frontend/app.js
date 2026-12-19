@@ -150,8 +150,25 @@ $("#btn-read").onclick = async () => {
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span> جاري قراءة الصفحات...';
   try {
-    for (const p of state.pages) {
-      const ocr = await api(`/api/pages/${p.id}/ocr`, { method: "POST" });
+    for (let i = 0; i < state.pages.length; i++) {
+      const p = state.pages[i];
+      const label = state.pages.length > 1 ? ` (صفحة ${i + 1} من ${state.pages.length})` : "";
+      btn.innerHTML = `<span class="spin"></span> جاري قراءة الصفحة${label}...`;
+      const started = Date.now();
+      const kick = await api(`/api/pages/${p.id}/ocr`, { method: "POST" });
+      let ocr = kick.result;
+      if (!ocr) {
+        const jid = kick.job_id;
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const st = await api(`/api/jobs/${jid}`);
+          const secs = Math.round((Date.now() - started) / 1000);
+          btn.innerHTML = `<span class="spin"></span> جاري القراءة${label} — ${secs} ثانية`;
+          if (st.state === "done") { ocr = st.result; break; }
+          if (st.state === "error") throw new Error(st.error || "فشلت القراءة");
+          if (secs > 900) throw new Error("القراءة طالت أكتر من 15 دقيقة");
+        }
+      }
       p.ocr = ocr;
       p.mean_conf = ocr.mean_conf;
     }

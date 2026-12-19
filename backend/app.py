@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 import uuid
 from typing import List, Optional
@@ -96,6 +97,13 @@ def _save_index(idx: dict) -> None:
 
 PAGES = _load_index()
 
+# One OCR at a time: tesseract is CPU-bound and a free host gives a fraction of a
+# core, so parallel runs only make every page slower. Jobs let the browser poll
+# instead of holding an HTTP request open for minutes.
+OCR_LOCK = threading.Semaphore(1)
+JOBS: dict = {}
+JOBS_LOCK = threading.Lock()
+
 
 def _page(pid: str) -> dict:
     if pid not in PAGES:
@@ -176,20 +184,59 @@ def crop_page(pid: str, body: CropIn):
     return {"preview_url": f"/files/{os.path.basename(p['preview'])}?t={int(time.time())}", "corners": res["corners"]}
 
 
+def _run_ocr(job_id: str, pid: str) -> None:
+    with OCR_LOCK:
+        started = time.time()
+        with JOBS_LOCK:
+            JOBS[job_id].update(state="running", started=started)
+        try:
+            p = PAGES.get(pid)
+            if not p:
+                raise RuntimeError("page disappeared (the instance restarted)")
+            provider = get_provider()
+            img = cv2.imread(p["ocr_image"], cv2.IMREAD_GRAYSCALE)
+            if img is None:
+                raise RuntimeError("page image is unreadable")
+            result = provider.ocr_page(img)
+            p["ocr"] = result.to_dict()
+            _save_index(PAGES)
+            with JOBS_LOCK:
+                JOBS[job_id].update(state="done", result=p["ocr"], ended=time.time())
+        except Exception as exc:
+            with JOBS_LOCK:
+                JOBS[job_id].update(state="error", error=str(exc), ended=time.time())
+
+
 @app.post("/api/pages/{pid}/ocr")
 def ocr_page(pid: str):
+    """Start (or join) the read job for a page. Returns a job id to poll."""
     p = _page(pid)
     if p.get("ocr"):
-        return p["ocr"]
-    provider = get_provider()
-    img = cv2.imread(p["ocr_image"], cv2.IMREAD_GRAYSCALE)
-    try:
-        result = provider.ocr_page(img)
-    except Exception as exc:
-        raise HTTPException(500, f"OCR failed: {exc}")
-    p["ocr"] = result.to_dict()
-    _save_index(PAGES)
-    return p["ocr"]
+        return {"state": "done", "result": p["ocr"], "cached": True}
+    jid = p.get("job")
+    with JOBS_LOCK:
+        if jid and jid in JOBS and JOBS[jid]["state"] in ("queued", "running"):
+            return {"job_id": jid, "state": JOBS[jid]["state"], "cached": False}
+        jid = uuid.uuid4().hex[:12]
+        JOBS[jid] = {"state": "queued", "page_id": pid, "created": time.time()}
+        p["job"] = jid
+        _save_index(PAGES)
+    threading.Thread(target=_run_ocr, args=(jid, pid), daemon=True).start()
+    return {"job_id": jid, "state": "queued", "cached": False}
+
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    with JOBS_LOCK:
+        job = JOBS.get(jid)
+        if not job:
+            raise HTTPException(404, "job not found (the instance may have restarted; read the page again)")
+        out = {k: v for k, v in job.items() if k != "result"}
+        if job["state"] == "done":
+            out["result"] = job["result"]
+        if job.get("started"):
+            out["elapsed"] = round((job.get("ended") or time.time()) - job["started"], 1)
+    return out
 
 
 @app.post("/api/reports/draft")

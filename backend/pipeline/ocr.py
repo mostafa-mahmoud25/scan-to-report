@@ -31,6 +31,8 @@ UNREADABLE = "[غير واضح]"
 CONF_OK = float(os.environ.get("OCR_CONF_MIN", "62"))
 CONF_NUMBER = float(os.environ.get("OCR_CONF_NUMBER", "80"))
 LANGS = os.environ.get("OCR_LANGS", "ara+eng")
+# a smaller canvas is much cheaper on a slow host; 2000 px suits a laptop, 1400 a free tier
+MAX_OCR_SIDE = int(os.environ.get("OCR_MAX_SIDE", "2000"))
 TESSDATA = os.environ.get("TESSDATA_DIR", "")
 
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
@@ -249,7 +251,7 @@ class TesseractProvider:
     def ocr_page(self, gray: np.ndarray) -> PageOCR:
         if not self.available:
             raise RuntimeError("tesseract binary not found; install tesseract or set OCR_PROVIDER")
-        gray = _upscale(gray, 2000, max_scale=2.5)
+        gray = _upscale(gray, MAX_OCR_SIDE, max_scale=2.5)
         tables_raw = detect_tables(gray)
         tables = [self._ocr_table(gray, t) for t in tables_raw]
 
